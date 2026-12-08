@@ -23,20 +23,23 @@ Real-time two-player multiplayer music guessing game built with React, Vite, Tai
    npm test
    ```
 
-## Deploying with Vercel (Frontend) + Node/Socket.IO Backend
+## Deploying on Vercel (Multi-Service Project)
 
-Because multiplayer rooms and real-time turns use stateful **Socket.IO** WebSockets and temporary server audio storage, deploy the **frontend on Vercel** (HTTPS included automatically for microphone access) and the **Socket.IO server** (`server/`) on a persistent Node host such as Render, Railway, or Fly.io.
+[vercel.json](vercel.json) configures this repository as a multi-service Vercel project:
+- **`client`** (`client/`, `vite` preset): Serves the React frontend over HTTPS on `/(.*)`.
+- **`reverse-song-challenge-server`** (`server/`, `express` preset, entrypoint `src/index.js`): Handles `/api/(.*)` and `/socket.io/(.*)` on the same domain, using `/tmp` for temporary audio storage when `VERCEL` is set.
 
-### 1. Deploy the Backend (`server/`)
-- Use [render.yaml](render.yaml) on Render (or deploy `server/` to Railway/Fly.io with `npm install` and `npm start`).
-- Set `CORS_ORIGIN` on the backend to your Vercel frontend URL (e.g. `https://reverse-song-challenge.vercel.app`).
-- Verify health check at `https://your-backend-url/api/health`.
+### Local Multi-Service Testing with Vercel CLI
+```bash
+vercel dev
+```
 
-### 2. Deploy the Frontend on Vercel
-- Import this repository into Vercel (uses root [vercel.json](vercel.json) automatically).
-- Add the Environment Variable in Vercel Project Settings:
-  - `VITE_SERVER_URL` = `https://your-backend-url` (no trailing slash)
-- Deploy (or run `npx vercel --prod`).
+### Deploy to Vercel
+```bash
+vercel --prod
+```
+
+> **Note on Socket.IO & Vercel Serverless/Fluid Compute**: Enable **Fluid Compute** in your Vercel project settings for WebSocket support on `reverse-song-challenge-server`. Keep in mind that serverless instances do not share in-memory room state across distinct instances; if you scale beyond a single Fluid Compute instance, pair Socket.IO with a Redis adapter or host `server/` separately (e.g., via [render.yaml](render.yaml)) and set `VITE_SERVER_URL` on `client` + `CORS_ORIGIN` on `server`.
 
 ## Microphone & HTTPS Notes
 

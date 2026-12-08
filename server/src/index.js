@@ -12,17 +12,22 @@ if (process.env.SSL_KEY_PATH && process.env.SSL_CERT_PATH) {
   };
 }
 
-const { httpServer, shutdown } = await createServerApp({ sslOptions });
+const { app, httpServer, shutdown } = await createServerApp({ sslOptions });
 
-httpServer.listen(PORT, HOST, () => {
-  const protocol = sslOptions ? 'https' : 'http';
-  console.log(`Reverse Song Challenge server running at ${protocol}://localhost:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  httpServer.listen(PORT, HOST, () => {
+    const protocol = sslOptions ? 'https' : 'http';
+    console.log(`Reverse Song Challenge server running at ${protocol}://localhost:${PORT}`);
+  });
 
-async function handleExit() {
-  await shutdown();
-  process.exit(0);
+  const handleExit = async () => {
+    await shutdown();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', handleExit);
+  process.on('SIGTERM', handleExit);
 }
 
-process.on('SIGINT', handleExit);
-process.on('SIGTERM', handleExit);
+export { app, httpServer };
+export default httpServer;

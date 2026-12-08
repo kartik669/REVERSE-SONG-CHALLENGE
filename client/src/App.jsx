@@ -510,7 +510,7 @@ export default function App() {
           <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/35 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm text-amber-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
             <span>
-              Multiplayer backend is not connected. Set <code className="font-mono font-bold">VITE_SERVER_URL</code> in your Vercel environment variables to your hosted Node/Socket.IO backend URL and redeploy.
+              Unable to connect to the multiplayer server. Ensure the backend service is running and routed at <code className="font-mono font-bold">/socket.io/</code> and <code className="font-mono font-bold">/api/</code> (or set <code className="font-mono font-bold">VITE_SERVER_URL</code> if hosting the backend on a separate origin).
             </span>
           </div>
         </div>

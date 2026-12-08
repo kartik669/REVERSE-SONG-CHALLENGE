@@ -1,9 +1,13 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_AUDIO_ROOT = path.resolve(__dirname, '../../tmp_audio');
+const DEFAULT_AUDIO_ROOT =
+  process.env.VERCEL || process.env.VERCEL_ENV
+    ? path.join(os.tmpdir(), 'reverse-song-challenge-audio')
+    : path.resolve(__dirname, '../../tmp_audio');
 
 export const AUDIO_LIMITS = Object.freeze({
   MAX_FILE_BYTES: 6 * 1024 * 1024, // 6 MB max per recording (15s mono WAV ~1.4MB)
