@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import ScoreBoard from './components/ScoreBoard.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
+import ChatPanel from './components/ChatPanel.jsx';
 import LoginScreen from './screens/LoginScreen.jsx';
 import HomeScreen from './screens/HomeScreen.jsx';
 import JoinRoomScreen from './screens/JoinRoomScreen.jsx';
@@ -38,9 +39,16 @@ export default function App() {
   const [missingServerUrlHint, setMissingServerUrlHint] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [typingSenderName, setTypingSenderName] = useState('');
 
   const syncedRoundsRef = useRef(new Set());
   const syncedMatchesRef = useRef(new Set());
+  const isChatOpenRef = useRef(false);
+  const typingClearTimerRef = useRef(null);
+  isChatOpenRef.current = isChatOpen;
 
   const addToast = useCallback((message, type = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -110,6 +118,7 @@ export default function App() {
         });
         if (res.ok && res.room) {
           setRoom(res.room);
+          setChatMessages(res.room.chatMessages || []);
         } else {
           setActiveRoomCode('');
         }
@@ -134,10 +143,58 @@ export default function App() {
       if (nextRoom?.code) {
         setActiveRoomCode(nextRoom.code);
       }
+      if (nextRoom?.status === 'finished' || nextRoom?.status === 'closed') {
+        setChatMessages([]);
+        setUnreadChatCount(0);
+        setTypingSenderName('');
+        setIsChatOpen(false);
+      }
     };
 
     const handlePlayerLeft = ({ playerName: leftName }) => {
       addToast(`${leftName || 'The other player'} left the room.`, 'error');
+    };
+
+    const handleChatMessage = (msg) => {
+      if (!msg) return;
+      setChatMessages((prev) => {
+        if (prev.some((existing) => existing.id === msg.id)) return prev;
+        return [...prev.slice(-199), msg];
+      });
+      if (msg.senderId !== playerId) {
+        setTypingSenderName('');
+        if (typingClearTimerRef.current) {
+          clearTimeout(typingClearTimerRef.current);
+          typingClearTimerRef.current = null;
+        }
+        if (!isChatOpenRef.current) {
+          setUnreadChatCount((c) => c + 1);
+          const snippet = msg.text.length > 48 ? `${msg.text.slice(0, 48)}...` : msg.text;
+          addToast(`${msg.senderName}: ${snippet}`, 'info');
+        }
+      }
+    };
+
+    const handleChatTyping = ({ senderName, isTyping }) => {
+      if (typingClearTimerRef.current) {
+        clearTimeout(typingClearTimerRef.current);
+        typingClearTimerRef.current = null;
+      }
+      if (isTyping && senderName) {
+        setTypingSenderName(senderName);
+        typingClearTimerRef.current = setTimeout(() => {
+          setTypingSenderName('');
+        }, 3000);
+      } else {
+        setTypingSenderName('');
+      }
+    };
+
+    const handleChatCleared = () => {
+      setChatMessages([]);
+      setUnreadChatCount(0);
+      setTypingSenderName('');
+      setIsChatOpen(false);
     };
 
     socket.on('connect', handleConnect);
@@ -145,17 +202,26 @@ export default function App() {
     socket.on('connect_error', handleConnectError);
     socket.on('room:state', handleRoomState);
     socket.on('room:player_left', handlePlayerLeft);
+    socket.on('chat:message', handleChatMessage);
+    socket.on('chat:typing', handleChatTyping);
+    socket.on('chat:cleared', handleChatCleared);
 
     if (socket.connected) {
       handleConnect();
     }
 
     return () => {
+      if (typingClearTimerRef.current) {
+        clearTimeout(typingClearTimerRef.current);
+      }
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
       socket.off('connect_error', handleConnectError);
       socket.off('room:state', handleRoomState);
       socket.off('room:player_left', handlePlayerLeft);
+      socket.off('chat:message', handleChatMessage);
+      socket.off('chat:typing', handleChatTyping);
+      socket.off('chat:cleared', handleChatCleared);
     };
   }, [playerId, addToast]);
 
@@ -200,6 +266,10 @@ export default function App() {
       return;
     }
     setRoom(res.room);
+    setChatMessages(res.room.chatMessages || []);
+    setUnreadChatCount(0);
+    setTypingSenderName('');
+    setIsChatOpen(false);
     setActiveRoomCode(res.room.code);
     setView('home');
   };
@@ -217,6 +287,10 @@ export default function App() {
       return res.error || 'Could not join room.';
     }
     setRoom(res.room);
+    setChatMessages(res.room.chatMessages || []);
+    setUnreadChatCount(0);
+    setTypingSenderName('');
+    setIsChatOpen(false);
     setActiveRoomCode(res.room.code);
     setView('home');
     return '';
@@ -230,6 +304,10 @@ export default function App() {
       });
     }
     setRoom(null);
+    setChatMessages([]);
+    setUnreadChatCount(0);
+    setTypingSenderName('');
+    setIsChatOpen(false);
     setActiveRoomCode('');
     setView('home');
   };
@@ -335,7 +413,47 @@ export default function App() {
     }
   };
 
+  const handleToggleChat = () => {
+    setIsChatOpen((open) => {
+      const next = !open;
+      if (next) setUnreadChatCount(0);
+      return next;
+    });
+  };
+
+  const handleSendChatMessage = async (text) => {
+    if (!room?.code) return 'Not in an active room.';
+    const res = await emitWithAck('chat:send', {
+      roomCode: room.code,
+      playerId,
+      text,
+    });
+    if (!res.ok) {
+      return res.error || 'Could not send message.';
+    }
+    return '';
+  };
+
+  const handleChatTypingChange = useCallback(
+    (isTyping) => {
+      if (!room?.code) return;
+      getSocket().emit('chat:typing', {
+        roomCode: room.code,
+        playerId,
+        isTyping: Boolean(isTyping),
+      });
+    },
+    [room?.code, playerId]
+  );
+
   const meInRoom = room?.players?.find((p) => p.playerId === playerId);
+  const opponentInRoom = room?.players?.find((p) => p.playerId !== playerId);
+  const canChat = Boolean(
+    playerName &&
+      room &&
+      (room.status === 'lobby' || room.status === 'playing') &&
+      view === 'home'
+  );
   const displayedPoints = room && meInRoom ? meInRoom.totalPoints : careerStats.totalPoints;
 
   const renderMainContent = () => {
@@ -501,6 +619,10 @@ export default function App() {
         connected={connected}
         inRoom={Boolean(room)}
         roomCode={room?.code || ''}
+        canChat={canChat}
+        isChatOpen={isChatOpen}
+        unreadChatCount={unreadChatCount}
+        onToggleChat={handleToggleChat}
         onNavigate={(next) => setView(next)}
         onLeaveRoom={handleLeaveRoom}
       />
@@ -517,6 +639,20 @@ export default function App() {
       )}
 
       <main className="flex-1">{renderMainContent()}</main>
+
+      {canChat && (
+        <ChatPanel
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          messages={chatMessages}
+          myPlayerId={playerId}
+          opponentName={opponentInRoom?.name || ''}
+          opponentConnected={Boolean(opponentInRoom?.connected)}
+          typingSenderName={typingSenderName}
+          onSendMessage={handleSendChatMessage}
+          onTypingChange={handleChatTypingChange}
+        />
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

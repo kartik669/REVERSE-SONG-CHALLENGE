@@ -12,6 +12,13 @@ const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ALLOWED_ROUND_COUNTS = new Set([2, 4, 6, 8, 10]);
 export const DEFAULT_INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 export const DEFAULT_DISCONNECT_TIMEOUT_MS = 2 * 60 * 1000;  // 2 minutes when all players drop
+export const CHAT_LIMITS = Object.freeze({
+  MAX_LENGTH: 500,
+  MAX_STORED_MESSAGES: 200,
+  RATE_WINDOW_MS: 4000,
+  MAX_MESSAGES_PER_WINDOW: 5,
+  MAX_IDENTICAL_STREAK: 3,
+});
 
 export class GameError extends Error {
   constructor(message, statusCode = 400) {
@@ -149,6 +156,7 @@ export class RoomManager {
       if (room.round) {
         this._clearRoundAudioMetadata(room.round);
       }
+      this._clearRoomChat(room);
       for (const p of room.players) {
         if (p.socketId) {
           this.socketToPlayer.delete(p.socketId);
@@ -165,6 +173,12 @@ export class RoomManager {
     round.reversedWaveform = [];
     round.audioCleanedUp = true;
     round.replayFinishedBy?.clear?.();
+  }
+
+  _clearRoomChat(room) {
+    if (!room) return;
+    room.chatMessages = [];
+    room.chatRateLimiter?.clear?.();
   }
 
   createRoom({ playerId, playerName, socketId = null, maxRounds = 10 }) {
@@ -195,6 +209,8 @@ export class RoomManager {
       players: [player1],
       round: null,
       matchHistory: [],
+      chatMessages: [],
+      chatRateLimiter: new Map(),
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -351,6 +367,7 @@ export class RoomManager {
     if (room.round) {
       this._clearRoundAudioMetadata(room.round);
     }
+    this._clearRoomChat(room);
     if (room.status === 'playing') {
       room.status = 'closed';
       room.closedReason = `${removed.name} left the match.`;
@@ -749,6 +766,7 @@ export class RoomManager {
 
     if (finishedRoundNumber >= room.maxRounds) {
       await this.audioStore.deleteRoomAudio(room.code);
+      this._clearRoomChat(room);
       room.status = 'finished';
       room.round = null;
       room.updatedAt = Date.now();
@@ -769,6 +787,7 @@ export class RoomManager {
     }
 
     await this.audioStore.deleteRoomAudio(room.code);
+    this._clearRoomChat(room);
     this._resetMatchMetrics(room);
 
     if (room.randomizeFirstSinger) {
@@ -789,6 +808,67 @@ export class RoomManager {
     room.round = this._createRound(room, 1);
     room.updatedAt = Date.now();
     return room;
+  }
+
+  sendChatMessage({ roomCode, playerId, text, now = Date.now() }) {
+    const room = this._requireRoomAndPlayer(roomCode, playerId);
+    if (room.status !== 'lobby' && room.status !== 'playing') {
+      throw new GameError('Chat is only available during an active room or match.');
+    }
+
+    const player = room.players.find((p) => p.playerId === playerId);
+    const cleanText = String(text || '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .trim();
+
+    if (!cleanText) {
+      throw new GameError('Message cannot be empty.');
+    }
+    if (cleanText.length > CHAT_LIMITS.MAX_LENGTH) {
+      throw new GameError(`Message cannot exceed ${CHAT_LIMITS.MAX_LENGTH} characters.`);
+    }
+
+    // Rate limiting against rapid bursts
+    const recentTimestamps = (room.chatRateLimiter.get(playerId) || []).filter(
+      (ts) => now - ts < CHAT_LIMITS.RATE_WINDOW_MS
+    );
+    if (recentTimestamps.length >= CHAT_LIMITS.MAX_MESSAGES_PER_WINDOW) {
+      throw new GameError('You are sending messages too fast. Please slow down.', 429);
+    }
+
+    // Basic repeated identical message spam check
+    const recentSame = room.chatMessages.slice(-CHAT_LIMITS.MAX_IDENTICAL_STREAK);
+    if (
+      recentSame.length === CHAT_LIMITS.MAX_IDENTICAL_STREAK &&
+      recentSame.every(
+        (m) =>
+          m.senderId === playerId &&
+          m.text.toLowerCase() === cleanText.toLowerCase() &&
+          now - m.timestamp < 10000
+      )
+    ) {
+      throw new GameError('Please avoid repeating the same message.', 429);
+    }
+
+    recentTimestamps.push(now);
+    room.chatRateLimiter.set(playerId, recentTimestamps);
+
+    const message = {
+      id: crypto.randomUUID(),
+      senderId: player.playerId,
+      senderName: player.name,
+      senderSlot: player.slot,
+      text: cleanText,
+      timestamp: now,
+    };
+
+    room.chatMessages.push(message);
+    if (room.chatMessages.length > CHAT_LIMITS.MAX_STORED_MESSAGES) {
+      room.chatMessages.splice(0, room.chatMessages.length - CHAT_LIMITS.MAX_STORED_MESSAGES);
+    }
+    room.updatedAt = now;
+
+    return { room, message };
   }
 
   /**
@@ -946,6 +1026,7 @@ export class RoomManager {
       round: sanitizedRound,
       matchResult,
       matchHistory: room.matchHistory,
+      chatMessages: room.chatMessages || [],
     };
   }
 

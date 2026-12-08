@@ -1,4 +1,4 @@
-import { Music2, Trophy, HelpCircle, Settings, Wifi, WifiOff, LogOut } from 'lucide-react';
+import { Music2, Trophy, HelpCircle, Settings, Wifi, WifiOff, LogOut, MessageCircle } from 'lucide-react';
 
 export default function Navbar({
   playerName,
@@ -6,6 +6,10 @@ export default function Navbar({
   connected,
   inRoom,
   roomCode,
+  canChat = false,
+  isChatOpen = false,
+  unreadChatCount = 0,
+  onToggleChat,
   onNavigate,
   onLeaveRoom,
 }) {
@@ -83,6 +87,27 @@ export default function Navbar({
                 <Settings className="h-4 w-4" />
               </button>
             </>
+          )}
+
+          {canChat && (
+            <button
+              type="button"
+              onClick={onToggleChat}
+              aria-label="Toggle Room Chat"
+              className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                isChatOpen
+                  ? 'border-purple-400/60 bg-purple-600/30 text-white'
+                  : 'border-purple-400/30 bg-purple-500/15 text-purple-100 hover:bg-purple-500/25'
+              }`}
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-pink-300" />
+              <span>Chat</span>
+              {unreadChatCount > 0 && (
+                <span className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-pink-500 px-1 text-[10px] font-extrabold text-white shadow shadow-pink-500/50">
+                  {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                </span>
+              )}
+            </button>
           )}
 
           {inRoom && (

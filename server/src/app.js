@@ -206,6 +206,9 @@ export async function createServerApp({
               io.to(p.socketId).emit('room:player_left', {
                 playerName: result.playerLeft?.name || 'Opponent',
               });
+              if (result.room.status !== 'lobby') {
+                io.to(p.socketId).emit('chat:cleared', { roomCode: result.room.code });
+              }
             }
           }
         }
@@ -339,6 +342,13 @@ export async function createServerApp({
           playerId: payload.playerId,
         });
         broadcastRoomState(room);
+        if (room.status === 'finished') {
+          for (const p of room.players) {
+            if (p.socketId && p.connected) {
+              io.to(p.socketId).emit('chat:cleared', { roomCode: room.code });
+            }
+          }
+        }
         safeAck(ack, { ok: true });
       } catch (err) {
         safeAck(ack, { ok: false, error: err.message });
@@ -352,9 +362,54 @@ export async function createServerApp({
           playerId: payload.playerId,
         });
         broadcastRoomState(room);
+        for (const p of room.players) {
+          if (p.socketId && p.connected) {
+            io.to(p.socketId).emit('chat:cleared', { roomCode: room.code });
+          }
+        }
         safeAck(ack, { ok: true });
       } catch (err) {
         safeAck(ack, { ok: false, error: err.message });
+      }
+    });
+
+    socket.on('chat:send', (payload = {}, ack) => {
+      try {
+        const { room, message } = roomManager.sendChatMessage({
+          roomCode: payload.roomCode,
+          playerId: payload.playerId,
+          text: payload.text,
+        });
+        // Deliver exclusively to players in the same room
+        for (const p of room.players) {
+          if (p.socketId && p.connected) {
+            io.to(p.socketId).emit('chat:message', message);
+          }
+        }
+        safeAck(ack, { ok: true, message });
+      } catch (err) {
+        safeAck(ack, { ok: false, error: err.message });
+      }
+    });
+
+    socket.on('chat:typing', (payload = {}) => {
+      try {
+        const room = roomManager._requireRoomAndPlayer(payload.roomCode, payload.playerId);
+        if (room.status !== 'lobby' && room.status !== 'playing') return;
+        const sender = room.players.find((p) => p.playerId === payload.playerId);
+        if (!sender) return;
+
+        for (const p of room.players) {
+          if (p.playerId !== payload.playerId && p.socketId && p.connected) {
+            io.to(p.socketId).emit('chat:typing', {
+              senderId: sender.playerId,
+              senderName: sender.name,
+              isTyping: Boolean(payload.isTyping),
+            });
+          }
+        }
+      } catch {
+        // Ignore invalid typing events
       }
     });
 
